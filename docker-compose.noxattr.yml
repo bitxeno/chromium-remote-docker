@@ -1,0 +1,42 @@
+# Arch + Hyprland + TailRemote variant with all file-capability xattrs removed.
+#
+#   docker compose -f docker-compose.noxattr.yml up -d
+#
+# Pulls ghcr.io/bitxeno/chromium-remote-docker:noxattr. This is for headless
+# Docker hosts such as OpenWrt/ImmortalWrt whose kernel cannot store
+# security.capability on ext4/f2fs/overlay2. It still needs /dev/dri (card*
+# and renderD*) and a working VA-API/NVENC encoder for TailRemote.
+#
+# Kiosk URL: http://<host>:${TAILREMOTE_PORT:-7442}/ (token from container logs).
+# Browse relay/CLI/agent still run on the control computer as in the original
+# Arch variant.
+
+services:
+  chromium-remote:
+    image: ${CHROMIUM_REMOTE_IMAGE:-ghcr.io/bitxeno/chromium-remote-docker:noxattr}
+    restart: unless-stopped
+    init: true
+    # Host networking exposes TailRemote on the host's LAN IP without publishing
+    # individual ports and lets a loopback Browse relay on the host be reached
+    # at 127.0.0.1.
+    network_mode: host
+    environment:
+      TAILREMOTE_PORT: ${TAILREMOTE_PORT:-7442}
+      TAILREMOTE_TOKEN: ${TAILREMOTE_TOKEN:-}
+      TAILREMOTE_WIDTH: ${TAILREMOTE_WIDTH:-1920}
+      TAILREMOTE_HEIGHT: ${TAILREMOTE_HEIGHT:-1080}
+      TAILREMOTE_REFRESH: ${TAILREMOTE_REFRESH:-60}
+      TAILREMOTE_SCALE: ${TAILREMOTE_SCALE:-1}
+      BROWSE_RELAY_PORT: ${BROWSE_RELAY_PORT:-19988}
+      BROWSE_PAIRING_CODE: ${BROWSE_PAIRING_CODE:-}
+      AQ_DRM_DEVICES: ${AQ_DRM_DEVICES:-}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-all}
+    devices:
+      # Both card* and renderD* nodes are still required by Hyprland/TailRemote.
+      - /dev/dri:/dev/dri
+    volumes:
+      - chromium-home:/home/chromium
+
+volumes:
+  chromium-home:
