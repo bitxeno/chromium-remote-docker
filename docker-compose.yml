@@ -1,0 +1,78 @@
+# LAN mode: Chromium (with the preinstalled OpenCode Browse extension) +
+# TailRemote in a container. The Browse relay, Browse CLI and the agent run on
+# another computer (or on this Docker host); the extension connects outbound to
+# that relay over the LAN.
+#
+#   docker compose up -d --build
+#   docker compose logs chromium-remote
+#
+# TailRemote listens on 0.0.0.0:${TAILREMOTE_PORT:-7442} with token auth. Open the
+# Viewer URL printed in the logs from a browser on the same LAN / VPN.
+#
+# Control computer (not this container):
+#   browse set hostname 0.0.0.0   # or: browse install --remote
+#   browse serve                  # keeps the relay running; firewall allows :19988/tcp
+#   browse pair                   # one-time code for the first pairing
+#   browse mcp                    # MCP (stdio) for OpenCode/agents on that computer
+#
+# The extension's first pairing is done in its settings UI inside Chromium:
+# open the extension ("OpenCode Browse") -> settings -> "Connect an agent on
+# another computer" (agent on another computer) and enter the control
+# computer's address (IP:19988) plus the one-time code. After that the relay
+# issues a long-lived token stored in the chromium-home volume.
+#
+# Special case: if the relay runs on THIS Docker host's loopback (with the
+# default `browse set hostname 127.0.0.1`), `network_mode: host` lets the
+# container reach it at 127.0.0.1. You can then either pair via the UI using
+# 127.0.0.1:19988, or set BROWSE_PAIRING_CODE to a fresh `browse pair` code to
+# have the container write the extension's automatic pairing hint.
+#
+# Security: both TailRemote (browser control) and the Browse relay WebSocket
+# (ws://, browser control, no TLS) are unauthenticated/plain-HTTP at the
+# transport layer apart from TailRemote's token and Browse pairing/token auth.
+# Restrict both to trusted LAN/VPN clients with host firewalls; do not expose
+# them to untrusted networks.
+
+services:
+  chromium-remote:
+    image: ${CHROMIUM_REMOTE_IMAGE:-chromium-remote:local}
+    build:
+      context: .
+      args:
+        PACMAN_DISABLE_SANDBOX: ${PACMAN_DISABLE_SANDBOX:-0}
+        EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
+    restart: unless-stopped
+    init: true
+    # Host networking keeps TailRemote's HTTP signaling and WebRTC traffic on
+    # the host's LAN interfaces/UDP ports, exposes TailRemote on the host's LAN
+    # IP without publishing individual ports, and lets the container reach a
+    # relay bound to the Docker host's 127.0.0.1.
+    network_mode: host
+    environment:
+      TAILREMOTE_PORT: ${TAILREMOTE_PORT:-7442}
+      TAILREMOTE_TOKEN: ${TAILREMOTE_TOKEN:-}
+      TAILREMOTE_WIDTH: ${TAILREMOTE_WIDTH:-1920}
+      TAILREMOTE_HEIGHT: ${TAILREMOTE_HEIGHT:-1080}
+      TAILREMOTE_REFRESH: ${TAILREMOTE_REFRESH:-60}
+      TAILREMOTE_SCALE: ${TAILREMOTE_SCALE:-1}
+      # Optional automatic pairing hint, only honoured for a relay on
+      # 127.0.0.1 (this Docker host's loopback). Leave empty when using a
+      # remote relay and pair in the extension settings UI instead.
+      BROWSE_PAIRING_CODE: ${BROWSE_PAIRING_CODE:-}
+      BROWSE_RELAY_PORT: ${BROWSE_RELAY_PORT:-19988}
+      # Full path(s) to the card node(s) to use on multi-GPU hosts, e.g.
+      # /dev/dri/card1. Leave empty for automatic selection.
+      AQ_DRM_DEVICES: ${AQ_DRM_DEVICES:-}
+      # Used only when the container runs with the NVIDIA runtime.
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-all}
+    devices:
+      # Both card* and renderD* nodes are required (see docs/RESEARCH.md).
+      - /dev/dri:/dev/dri
+    # NVIDIA (nvidia-container-toolkit) hosts: uncomment the next line.
+    # runtime: nvidia
+    volumes:
+      - chromium-home:/home/chromium
+
+volumes:
+  chromium-home:
