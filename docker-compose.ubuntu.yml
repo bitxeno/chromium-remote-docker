@@ -1,0 +1,60 @@
+# Ubuntu / Selkies variant for headless Docker hosts (e.g. OpenWrt).
+#
+#   docker compose -f docker-compose.ubuntu.yml up -d --build
+#
+# Open http://<this-host>:${SELKIES_PORT:-3000}/ in a browser on the LAN/VPN.
+# Selkies enables HTTP basic auth by default: set SELKIES_BASIC_AUTH_PASSWORD
+# (or PASSWORD) in .env before starting.
+#
+# The OpenCode Browse extension inside Chrome still connects OUTBOUND to a
+# Browse relay on the control computer (browse serve, TCP ${BROWSE_RELAY_PORT:-19988}).
+# First pairing: click the extension -> settings -> "Connect an agent on another
+# computer" and enter the control computer's address plus a fresh `browse pair`
+# code. BROWSE_PAIRING_CODE only works when the relay is reachable on this
+# container's own loopback (i.e. inside the container, or with host networking).
+#
+# Security: the Selkies HTTP endpoint carries full keyboard/mouse control. Keep
+# it on a trusted LAN/VPN and use basic auth; WebRTC media uses extra UDP ports.
+
+services:
+  chromium-remote:
+    image: ${CHROMIUM_REMOTE_IMAGE:-chromium-remote-ubuntu:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.ubuntu
+      args:
+        CHROME_DEB_URL: ${CHROME_DEB_URL:-https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb}
+    restart: unless-stopped
+    shm_size: 1gb
+    ports:
+      - "${SELKIES_PORT:-3000}:${SELKIES_PORT:-3000}"
+    environment:
+      # Selkies: virtual X11 framebuffer + WebRTC server + s6 services.
+      SELKIES_PORT: ${SELKIES_PORT:-3000}
+      SELKIES_PUBLIC: "true"
+      SELKIES_WM: "true"
+      SELKIES_DESKTOP: "true"
+      SELKIES_WAYLAND: "false"
+      SELKIES_ENABLE_BASIC_AUTH: ${SELKIES_ENABLE_BASIC_AUTH:-true}
+      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:-}
+      SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-chromium}
+      DISPLAY_SIZEW: ${TAILREMOTE_WIDTH:-1920}
+      DISPLAY_SIZEH: ${TAILREMOTE_HEIGHT:-1080}
+      TZ: ${TZ:-Asia/Shanghai}
+      # Chromium window size (the existing variables are kept for compatibility).
+      TAILREMOTE_WIDTH: ${TAILREMOTE_WIDTH:-1920}
+      TAILREMOTE_HEIGHT: ${TAILREMOTE_HEIGHT:-1080}
+      # OpenCode Browse extension pairing (relay runs on the control computer).
+      BROWSE_RELAY_PORT: ${BROWSE_RELAY_PORT:-19988}
+      BROWSE_PAIRING_CODE: ${BROWSE_PAIRING_CODE:-}
+    volumes:
+      - chromium-home:/config
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:${SELKIES_PORT:-3000}/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  chromium-home:

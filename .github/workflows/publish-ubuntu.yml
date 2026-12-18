@@ -1,0 +1,80 @@
+name: Build and publish Ubuntu/Selkies image to GHCR
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "Dockerfile.ubuntu"
+      - "docker-compose.ubuntu.yml"
+      - "rootfs.ubuntu/**"
+      - "opencode-browse/**"
+      - ".github/workflows/publish-ubuntu.yml"
+  pull_request:
+    paths:
+      - "Dockerfile.ubuntu"
+      - "docker-compose.ubuntu.yml"
+      - "rootfs.ubuntu/**"
+      - "opencode-browse/**"
+      - ".github/workflows/publish-ubuntu.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Separate GHCR package so the Ubuntu/Selkies variant does not overwrite
+      # the tags of the Arch/Hyprland image.
+      - name: Compute lowercase image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-ubuntu" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=chromium-remote-ubuntu
+            org.opencontainers.image.description=Chromium + OpenCode Browse extension on the Selkies base image, for headless Docker hosts such as OpenWrt
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.ubuntu
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

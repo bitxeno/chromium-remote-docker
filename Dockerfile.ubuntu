@@ -1,0 +1,95 @@
+# syntax=docker/dockerfile:1
+#
+# Ubuntu / Selkies variant of chromium-remote.
+#
+# The Arch/Hyprland/TailRemote variant (Dockerfile) needs a real DRM card node,
+# seatd with a VT, and a hardware VA-API/NVENC encoder. That rules out headless
+# Docker hosts such as OpenWrt. This variant keeps the same Chromium + OpenCode
+# Browse extension but uses the Selkies base image: Xvfb/X11, Selkies' own
+# WebRTC server and s6 supervision. No DRM master, no VT, no hardware encoder,
+# and no file capabilities in the image layers (important on OpenWrt kernels
+# built without CONFIG_EXT4_FS_SECURITY).
+
+ARG SELKIES_BASE=ghcr.io/selkies-project/selkies/base:main-ubuntu26.04
+FROM ${SELKIES_BASE}
+
+# Google Chrome is downloaded as a .deb: Ubuntu's chromium-browser package is
+# only a snap transition package and cannot be used inside a container. Override
+# this ARG with a version-pinned URL when you need a reproducible build.
+ARG CHROME_DEB_URL=https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+
+# OpenCode Browse extension release pin. Must speak the same relay protocol as
+# the Browse CLI on the control computer.
+ARG BROWSE_VERSION=0.5.1
+ARG BROWSE_EXTENSION_SHA256=49a592cd3c2c6131c332da08a496aa22f1eb4f50c978e0d29960d84f96560e42
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=Asia/Shanghai \
+    HOME=/config \
+    USER=ubuntu \
+    LOGNAME=ubuntu \
+    SELKIES_WM=true \
+    SELKIES_DESKTOP=true \
+    SELKIES_WAYLAND=false \
+    SELKIES_PORT=3000 \
+    SELKIES_PUBLIC=true \
+    BROWSE_RELAY_PORT=19988 \
+    CR_EXTENSION_DIR=/config/.config/chromium-remote/extension \
+    CHROMIUM_USER_DATA_DIR=/config/.config/chromium
+
+USER 0
+SHELL ["/bin/sh", "-c"]
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl jq unzip openssl xdg-utils fonts-noto-cjk \
+        fonts-liberation \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+
+RUN set -eux; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+        -o /tmp/google-chrome-stable.deb "${CHROME_DEB_URL}"; \
+    (dpkg -i /tmp/google-chrome-stable.deb || (apt-get update && apt-get -f install -y)); \
+    rm -f /tmp/google-chrome-stable.deb; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb; \
+    google-chrome --version
+
+# Install the Browse extension into a read-only system directory. The manifest
+# key pins the unpacked extension ID; the same key is used by the Arch variant,
+# so the relay sees the same extension ID (afeafocngkodbmaipcngoamamfmekgfo).
+COPY opencode-browse/extension-manifest-key /tmp/extension-manifest-key
+RUN set -eux; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+        -o /tmp/browse-extension.zip \
+        "https://github.com/anomalyco/browse/releases/download/v${BROWSE_VERSION}/browse-extension-${BROWSE_VERSION}.zip"; \
+    echo "${BROWSE_EXTENSION_SHA256}  /tmp/browse-extension.zip" | sha256sum -c -; \
+    test -s /tmp/extension-manifest-key; \
+    test "$(base64 -d /tmp/extension-manifest-key | sha256sum | cut -c1-32 | tr '0123456789abcdef' 'abcdefghijklmnop')" = "afeafocngkodbmaipcngoamamfmekgfo"; \
+    mkdir -p /opt/opencode-browse/extension; \
+    unzip -q /tmp/browse-extension.zip -d /opt/opencode-browse/extension; \
+    jq -e --arg version "${BROWSE_VERSION}" '.version == $version and .key == null' \
+        /opt/opencode-browse/extension/manifest.json >/dev/null; \
+    jq --rawfile key /tmp/extension-manifest-key \
+        '. + {key: ($key | rtrimstr("\n"))}' \
+        /opt/opencode-browse/extension/manifest.json > /tmp/manifest.json; \
+    mv /tmp/manifest.json /opt/opencode-browse/extension/manifest.json; \
+    chown -R root:root /opt/opencode-browse; \
+    chmod -R a+rX,go-w /opt/opencode-browse; \
+    rm -f /tmp/browse-extension.zip /tmp/extension-manifest-key
+
+COPY rootfs.ubuntu/ /
+
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/entrypoint.sh /scripts/chromium-start.sh; \
+    chmod 0644 /etc/xdg/openbox/autostart; \
+    mkdir -p /config; \
+    chown -R 1000:1000 /config
+
+# Selkies base is designed to run the session as uid 1000. The entrypoint also
+# copes with being started as root (e.g. with PUID-style wrappers).
+USER 1000
+
+EXPOSE 3000
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -1,0 +1,3 @@
+# Selkies reads this file (under SELKIES_WM) once its X11 framebuffer is ready.
+# It runs as uid 1000 with DISPLAY set.
+/scripts/chromium-start.sh
